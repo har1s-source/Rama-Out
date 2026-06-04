@@ -1,0 +1,1058 @@
+/**
+* RAMA OUT — Civic Petition Platform
+* Dark theme · Red/White accents · Mobile-first · Admin dashboard · CSV export
+*
+* IMAGE PLACEHOLDERS:
+* Hero background: Replace CSS `heroGradient` with url('/images/hero-editorial.jpg')
+* All images should be licensed editorial/press photographs.
+* Suggested sources: Reuters, AP Images, Getty Images (with proper licensing).
+*
+* DATABASE NOTE:
+* Signatures are stored in localStorage for this demo.
+* For production: replace storageService with a real API (Supabase, PlanetScale, etc.)
+*/
+import { useState, useEffect, useRef, useCallback } from "react";
+/* ─────────────────────────────────────────────
+STORAGE SERVICE (swap for real API in prod)
+───────────────────────────────────────────── */
+const DB_KEY = "ramaout_signatures";
+const storage = {
+getAll: () => {
+try { return JSON.parse(localStorage.getItem(DB_KEY) || "[]"); }
+catch { return []; }
+},
+add: (sig) => {
+const all = storage.getAll();
+const isDupe = all.some(
+s => s.email && sig.email && s.email.toLowerCase() === sig.email.toLowerCase()
+);
+if (isDupe) return { ok: false, reason: "duplicate" };
+const entry = { ...sig, id: Date.now(), ts: new Date().toISOString() };
+localStorage.setItem(DB_KEY, JSON.stringify([...all, entry]));
+return { ok: true, entry };
+},
+count: () => storage.getAll().length,
+byCountry: () => {
+const map = {};
+storage.getAll().forEach(s => {
+map[s.country] = (map[s.country] || 0) + 1;
+});
+return Object.entries(map).sort((a, b) => b[1] - a[1]);
+},
+dailyGrowth: () => {
+const map = {};
+storage.getAll().forEach(s => {
+const d = s.ts?.slice(0, 10) || "unknown";
+map[d] = (map[d] || 0) + 1;
+});
+return Object.entries(map).sort((a, b) => a[0].localeCompare(b[0])).slice(-14);
+},
+exportCSV: () => {
+const rows = storage.getAll();
+const header = "id,name,country,email,ts\n";
+const body = rows.map(r =>
+`${r.id},"${r.name}","${r.country}","${r.email || ""}","${r.ts}"`
+).join("\n");
+return header + body;
+}
+};
+/* ─────────────────────────────────────────────
+CONSTANTS
+───────────────────────────────────────────── */
+const GOAL = 1_000_000;
+const AD_SECONDS = 5;
+const COUNTRIES = [
+"Albania","Afghanistan","Algeria","Argentina","Armenia","Australia","Austria","Azerbaijan",
+"Bangladesh","Belgium","Bosnia","Brazil","Bulgaria","Canada","Chile","China","Colombia",
+"Croatia","Czech Republic","Denmark","Egypt","Estonia","Ethiopia","Finland","France",
+"Georgia","Germany","Ghana","Greece","Hungary","India","Indonesia","Iran","Iraq",
+"Ireland","Israel","Italy","Japan","Jordan","Kazakhstan","Kenya","Kosovo","Kuwait",
+"Latvia","Lebanon","Libya","Lithuania","Luxembourg","Malaysia","Mexico","Moldova",
+"Morocco","Netherlands","New Zealand","Nigeria","North Macedonia","Norway","Pakistan",
+"Palestine","Peru","Philippines","Poland","Portugal","Qatar","Romania","Russia",
+"Saudi Arabia","Serbia","Slovakia","Slovenia","South Africa","South Korea","Spain",
+"Sweden","Switzerland","Syria","Turkey","UAE","UK","Ukraine","USA","Uzbekistan",
+"Venezuela","Yemen","Other"
+];
+/* ─────────────────────────────────────────────
+STYLES (injected once)
+───────────────────────────────────────────── */
+const CSS = `
+@import url('https://fonts.googleapis.com/css2?family=Bebas+Neue&family=DM+Sans:ital,wght@0
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+:root {
+--red: #D42B2B;
+--red2: #FF3B3B;
+--bg: #0A0A0B;
+--bg2: #111113;
+--bg3: #1A1A1D;
+--border: rgba(255,255,255,0.08);
+--text: #F0EDE8;
+--muted: #888;
+--gold: #C9A84C;
+--r: 4px;
+}
+html { scroll-behavior: smooth; }
+body {
+font-family: 'DM Sans', sans-serif;
+background: var(--bg);
+color: var(--text);
+line-height: 1.6;
+-webkit-font-smoothing: antialiased;
+}
+/* NAV */
+.nav {
+position: fixed; top: 0; left: 0; right: 0; z-index: 100;
+display: flex; align-items: center; justify-content: space-between;
+padding: 16px 24px;
+background: rgba(10,10,11,0.85);
+backdrop-filter: blur(12px);
+border-bottom: 1px solid var(--border);
+transition: background .3s;
+}
+.nav-logo {
+font-family: 'Bebas Neue', sans-serif;
+font-size: 28px; letter-spacing: 3px;
+color: var(--red2);
+}
+.nav-links { display: flex; gap: 24px; align-items: center; }
+.nav-links a {
+color: var(--muted); text-decoration: none; font-size: 14px;
+font-weight: 500; letter-spacing: .5px; transition: color .2s;
+}
+.nav-links a:hover { color: var(--text); }
+.nav-cta {
+background: var(--red); color: #fff !important;
+padding: 8px 20px; border-radius: 2px;
+font-weight: 600 !important; letter-spacing: 1px !important;
+transition: background .2s !important;
+}
+.nav-cta:hover { background: var(--red2) !important; color: #fff !important; }
+/* HERO */
+.hero {
+min-height: 100vh;
+display: flex; flex-direction: column; align-items: center; justify-content: center;
+position: relative; overflow: hidden;
+padding: 100px 24px 60px;
+text-align: center;
+/* IMAGE PLACEHOLDER: replace background with url('/images/hero-editorial.jpg') center/co
+background:
+radial-gradient(ellipse 80% 60% at 50% 0%, rgba(212,43,43,0.18) 0%, transparent 70%),
+radial-gradient(ellipse 60% 80% at 80% 60%, rgba(212,43,43,0.08) 0%, transparent linear-gradient(170deg, #0D0D0F 0%, #0A0A0B 100%);
+60%),
+}
+.hero::before {
+content: '';
+position: absolute; inset: 0;
+background: url("data:image/svg+xml,%3Csvg width='60' height='60' viewBox='0 0 60 60' xml
+opacity: .4;
+}
+.hero-eyebrow {
+display: inline-block;
+font-size: 11px; letter-spacing: 4px; text-transform: uppercase;
+color: var(--red2); font-weight: 600;
+border: 1px solid rgba(212,43,43,.4);
+padding: 6px 16px; border-radius: 2px; margin-bottom: 28px;
+animation: fadeUp .8s ease both;
+}
+.hero-title {
+font-family: 'Bebas Neue', sans-serif;
+font-size: clamp(88px, 20vw, 200px);
+line-height: .9; letter-spacing: 8px;
+background: linear-gradient(135deg, #fff 40%, rgba(255,255,255,.5));
+-webkit-background-clip: text; -webkit-text-fill-color: transparent;
+animation: fadeUp .8s .15s ease both;
+position: relative;
+}
+.hero-title span { color: var(--red2); -webkit-text-fill-color: var(--red2); }
+.hero-subtitle {
+font-family: 'DM Serif Display', serif;
+font-style: italic; font-size: clamp(16px, 3vw, 22px);
+color: rgba(240,237,232,.6); max-width: 600px;
+margin: 20px auto 40px;
+animation: fadeUp .8s .3s ease both;
+}
+.hero-actions {
+display: flex; gap: 16px; flex-wrap: wrap; justify-content: center;
+animation: fadeUp .8s .45s ease both;
+}
+.btn-primary {
+background: var(--red); color: #fff;
+padding: 16px 40px; border: none; border-radius: 2px;
+font-family: 'DM Sans', sans-serif; font-size: 15px;
+font-weight: 700; letter-spacing: 2px; text-transform: uppercase;
+cursor: pointer; transition: all .2s;
+box-shadow: 0 0 30px rgba(212,43,43,.4);
+}
+.btn-primary:hover {
+background: var(--red2);
+box-shadow: 0 0 50px rgba(255,59,59,.5);
+transform: translateY(-2px);
+}
+.btn-secondary {
+background: transparent; color: var(--text);
+padding: 16px 32px; border: 1px solid var(--border);
+border-radius: 2px; font-size: 15px; font-weight: 500;
+cursor: pointer; transition: all .2s; letter-spacing: 1px;
+}
+.btn-secondary:hover { border-color: rgba(255,255,255,.3); background: rgba(255,255,255,.04
+/* COUNTER */
+.counter-wrap {
+margin-top: 60px; animation: fadeUp .8s .6s ease both;
+display: flex; flex-direction: column; align-items: center; gap: 12px;
+width: 100%; max-width: 480px;
+}
+.counter-num {
+font-family: 'Bebas Neue', sans-serif;
+font-size: clamp(52px, 10vw, 80px);
+letter-spacing: 4px; line-height: 1;
+color: var(--red2);
+}
+.counter-label { font-size: 13px; letter-spacing: 3px; text-transform: uppercase; color: va
+.progress-bar-outer {
+width: 100%; height: 6px;
+background: rgba(255,255,255,.08); border-radius: 3px; overflow: hidden;
+}
+.progress-bar-inner {
+height: 100%; background: linear-gradient(90deg, var(--red), var(--red2));
+border-radius: 3px; transition: width 1s ease;
+box-shadow: 0 0 12px rgba(212,43,43,.6);
+}
+.progress-meta {
+display: flex; justify-content: space-between; width: 100%;
+font-size: 12px; color: var(--muted);
+}
+/* SECTIONS */
+.section { padding: 80px 24px; max-width: 900px; margin: 0 auto; }
+.section-full { padding: 80px 24px; }
+.section-label {
+font-size: 11px; letter-spacing: 4px; text-transform: uppercase;
+color: var(--red); font-weight: 600; margin-bottom: 16px;
+}
+.section-title {
+font-family: 'DM Serif Display', serif;
+font-size: clamp(28px, 5vw, 48px); line-height: 1.2;
+margin-bottom: 24px;
+}
+.section-body { color: rgba(240,237,232,.75); font-size: 16px; line-height: 1.8; }
+.section-body p { margin-bottom: 16px; }
+.divider { border: none; border-top: 1px solid var(--border); margin: 0 24px; }
+/* DISCLAIMER BANNER */
+.disclaimer {
+background: rgba(201,168,76,.08); border: 1px solid rgba(201,168,76,.25);
+border-radius: var(--r); padding: 16px 20px;
+font-size: 13px; color: rgba(240,237,232,.7);
+line-height: 1.6; margin-bottom: 32px;
+}
+.disclaimer strong { color: var(--gold); }
+/* CONCERNS GRID */
+.concerns-grid {
+display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+gap: 20px; margin-top: 32px;
+}
+.concern-card {
+background: var(--bg2); border: 1px solid var(--border);
+border-radius: var(--r); padding: 24px;
+transition: border-color .2s, transform .2s;
+}
+.concern-card:hover { border-color: rgba(212,43,43,.4); transform: translateY(-3px); }
+.concern-icon { font-size: 28px; margin-bottom: 12px; }
+.concern-title { font-weight: 600; font-size: 15px; margin-bottom: 8px; }
+.concern-text { font-size: 14px; color: var(--muted); line-height: 1.6; }
+/* PETITION FORM */
+.petition-wrap {
+background: var(--bg2); border: 1px solid var(--border);
+border-radius: var(--r); padding: 40px; max-width: 560px;
+margin: 0 auto;
+}
+.form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+@media (max-width: 480px) { .form-row { grid-template-columns: 1fr; } }
+.field { display: flex; flex-direction: column; gap: 8px; margin-bottom: 16px; }
+.field label { font-size: 12px; letter-spacing: 1px; text-transform: uppercase; color: var(
+.field input, .field select {
+background: var(--bg3); border: 1px solid var(--border);
+border-radius: var(--r); padding: 12px 16px;
+color: var(--text); font-family: 'DM Sans', sans-serif; font-size: 15px;
+outline: none; transition: border-color .2s;
+-webkit-appearance: none;
+}
+.field input:focus, .field select:focus { border-color: var(--red); }
+.field select option { background: #1a1a1d; }
+.check-row { display: flex; gap: 12px; align-items: flex-start; margin: 20px 0; cursor: poi
+.check-row input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--red); flex
+.check-text { font-size: 14px; color: var(--muted); line-height: 1.5; }
+.form-error { color: #ff6b6b; font-size: 13px; margin-top: 4px; }
+.form-success {
+text-align: center; padding: 40px 20px;
+animation: fadeUp .5s ease both;
+}
+.success-icon { font-size: 56px; margin-bottom: 16px; }
+.success-title { font-family: 'DM Serif Display', serif; font-size: 32px; margin-bottom: 12
+.success-sub { color: var(--muted); font-size: 15px; }
+/* FAQ */
+.faq-item {
+border-bottom: 1px solid var(--border);
+}
+.faq-q {
+width: 100%; text-align: left; background: none; border: none;
+color: var(--text); font-family: 'DM Sans', sans-serif; font-size: 16px;
+font-weight: 500; padding: 20px 0; cursor: pointer;
+display: flex; justify-content: space-between; align-items: center; gap: 12px;
+}
+.faq-q:hover { color: #fff; }
+.faq-a { font-size: 15px; color: var(--muted); line-height: 1.7; padding-bottom: 20px; }
+.faq-chevron { transition: transform .3s; font-size: 12px; flex-shrink: 0; }
+.faq-chevron.open { transform: rotate(180deg); }
+/* SOURCES */
+.source-list { list-style: none; display: flex; flex-direction: column; gap: 12px; margin-t
+.source-item {
+background: var(--bg2); border: 1px solid var(--border);
+border-radius: var(--r); padding: 16px 20px;
+display: flex; gap: 16px; align-items: flex-start;
+}
+.source-num { color: var(--red); font-family: 'Bebas Neue', sans-serif; font-size: 20px; fl
+.source-label { font-size: 13px; color: var(--muted); }
+.source-note { font-size: 12px; color: rgba(136,136,136,.6); margin-top: 4px; font-style: i
+/* ADMIN */
+.admin-wrap {
+background: var(--bg2); border: 1px solid var(--border);
+border-radius: var(--r); padding: 32px; max-width: 800px; margin: 0 auto;
+}
+.admin-login { max-width: 320px; margin: 0 auto; }
+.admin-stats { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, .stat-card {
+background: var(--bg3); border: 1px solid var(--border);
+border-radius: var(--r); padding: 20px; text-align: center;
+1fr));
+}
+.stat-num { font-family: 'Bebas Neue', sans-serif; font-size: 40px; color: var(--red2); }
+.stat-label { font-size: 12px; color: var(--muted); letter-spacing: 1px; text-transform: up
+.admin-table-wrap { overflow-x: auto; margin-top: 16px; }
+.admin-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.admin-table th { background: var(--bg3); padding: 10px 14px; text-align: left; color: var(
+.admin-table td { padding: 10px 14px; border-top: 1px solid var(--border); }
+.admin-table tr:hover td { background: rgba(255,255,255,.02); }
+.btn-sm {
+padding: 8px 20px; font-size: 13px; font-weight: 600; letter-spacing: 1px;
+border: none; border-radius: 2px; cursor: pointer; transition: all .2s;
+text-transform: uppercase;
+}
+.btn-red { background: var(--red); color: #fff; }
+.btn-red:hover { background: var(--red2); }
+.btn-ghost { background: transparent; color: var(--text); border: 1px solid var(--border);
+.btn-ghost:hover { border-color: rgba(255,255,255,.3); }
+.bar-wrap { display: flex; gap: 8px; align-items: center; font-size: 12px; color: var(--mut
+.bar-fill { background: var(--red); height: 8px; border-radius: 2px; min-width: 2px; .bar-outer { flex: 1; background: rgba(255,255,255,.06); height: 8px; border-radius: transi
+2px; o
+/* AD MODAL */
+.modal-overlay {
+position: fixed; inset: 0; z-index: 200;
+background: rgba(0,0,0,.92);
+display: flex; align-items: center; justify-content: center;
+padding: 24px;
+animation: fadeIn .3s ease both;
+}
+.modal-box {
+background: var(--bg2); border: 1px solid var(--border);
+border-radius: var(--r); width: 100%; max-width: 520px;
+padding: 32px; position: relative;
+animation: scaleIn .3s ease both;
+}
+.ad-badge {
+display: inline-block; font-size: 10px; letter-spacing: 2px;
+text-transform: uppercase; color: var(--muted);
+border: 1px solid var(--border); padding: 3px 10px;
+border-radius: 2px; margin-bottom: 20px;
+}
+.ad-area {
+background: var(--bg3); border: 1px dashed rgba(255,255,255,.15);
+border-radius: var(--r); min-height: 180px;
+display: flex; flex-direction: column; align-items: center; justify-content: center;
+gap: 8px; margin-bottom: 24px; padding: 24px; text-align: center;
+}
+.ad-placeholder-text { font-size: 13px; color: var(--muted); }
+.ad-placeholder-label { font-size: 11px; color: rgba(136,136,136,.5); }
+.countdown-ring {
+width: 56px; height: 56px; border-radius: 50%;
+background: conic-gradient(var(--red) var(--p, 0%), rgba(255,255,255,.1) 0%);
+display: flex; align-items: center; justify-content: center;
+font-family: 'Bebas Neue', sans-serif; font-size: 22px; color: var(--text);
+margin: 0 auto 16px; transition: --p .1s;
+box-shadow: 0 0 20px rgba(212,43,43,.3);
+}
+/* FOOTER */
+.footer {
+border-top: 1px solid var(--border); padding: 40px 24px;
+text-align: center; font-size: 13px; color: var(--muted);
+}
+.footer-links { display: flex; flex-wrap: wrap; justify-content: center; gap: 16px 24px; ma
+.footer-links a { color: var(--muted); text-decoration: none; }
+.footer-links a:hover { color: var(--text); }
+.footer-disc { max-width: 600px; margin: 16px auto 0; font-size: 12px; line-height: 1.6; op
+/* POLICY */
+.policy-wrap { max-width: 700px; margin: 0 auto; padding: 80px 24px; }
+.policy-wrap h2 { font-family: 'DM Serif Display', serif; font-size: 28px; margin: 32px 0 1
+.policy-wrap p, .policy-wrap li { color: rgba(240,237,232,.7); font-size: 15px; line-height
+.policy-wrap ul { padding-left: 20px; }
+/* ANIMATIONS */
+@keyframes fadeUp {
+from { opacity: 0; transform: translateY(24px); }
+to { opacity: 1; transform: translateY(0); }
+@keyframes fadeIn {
+from { opacity: 0; } to { opacity: 1; }
+}
+}
+@keyframes scaleIn {
+from { opacity: 0; transform: scale(.94); }
+to { opacity: 1; transform: scale(1); }
+@keyframes pulse {
+0%,100% { opacity: 1; } 50% { opacity: .6; }
+}
+}
+/* SCROLL ANIMATION */
+.reveal { opacity: 0; transform: translateY(32px); transition: opacity .7s ease, transform
+.reveal.visible { opacity: 1; transform: translateY(0); }
+/* MOBILE */
+@media (max-width: 600px) {
+.nav-links { display: none; }
+.nav-cta-mobile { display: flex !important; }
+.petition-wrap { padding: 24px 16px; }
+.admin-wrap { padding: 20px 12px; }
+}
+`;
+/* ─────────────────────────────────────────────
+COMPONENTS
+───────────────────────────────────────────── */
+function StyleInjector() {
+useEffect(() => {
+const id = "ramaout-styles";
+if (!document.getElementById(id)) {
+const el = document.createElement("style");
+el.id = id; el.textContent = CSS;
+document.head.appendChild(el);
+}
+}, []);
+return null;
+}
+function useReveal() {
+const ref = useRef(null);
+useEffect(() => {
+if (!ref.current) return;
+const obs = new IntersectionObserver(
+([e]) => { if (e.isIntersecting) { e.target.classList.add("visible"); obs.unobserve(e.t
+{ threshold: 0.1 }
+);
+obs.observe(ref.current);
+return () => obs.disconnect();
+}, []);
+return ref;
+}
+/* ── Countdown Ad Modal ── */
+function AdModal({ onComplete }) {
+const [secs, setSecs] = useState(AD_SECONDS);
+const [ready, setReady] = useState(false);
+useEffect(() => {
+if (secs <= 0) { setReady(true); return; }
+const t = setTimeout(() => setSecs(s => s - 1), 1000);
+return () => clearTimeout(t);
+}, [secs]);
+const pct = ((AD_SECONDS - secs) / AD_SECONDS * 100).toFixed(1);
+return (
+<div className="modal-overlay">
+<div className="modal-box">
+<div className="ad-badge">Sponsored Message</div>
+{/* ─── AD AREA ───
+Replace the content below with a real ad unit (Google AdSense, direct sponsor, et
+The ad must NOT require user interaction to proceed. */}
+<div className="ad-area">
+<div style={{ fontSize: 36 }}> </div>
+<div className="ad-placeholder-text">
+<strong style={{ color: "#fff" }}>[ ADVERTISEMENT PLACEHOLDER ]</strong>
+</div>
+<div className="ad-placeholder-label">
+Insert your sponsor image or AdSense unit here.<br />
+Dimensions: 460 × 140px recommended.
+</div>
+</div>
+{!ready ? (
+<div style={{ textAlign: "center" }}>
+<div
+className="countdown-ring"
+style={{ "--p": `${pct}%` }}
+>
+{secs}
+</div>
+<p style={{ fontSize: 13, color: "var(--muted)" }}>
+Please wait {secs} second{secs !== 1 ? "s" : ""} to continue…
+</p>
+</div>
+) : (
+<button className="btn-primary" style={{ width: "100%", fontSize: 14 }} onClick={on
+Continue to Submit Signature →
+</button>
+)}
+</div>
+</div>
+);
+}
+/* ── Petition Form ── */
+function PetitionForm({ onSigned }) {
+const [form, setForm] = useState({ name: "", country: "", email: "", agree: false });
+const [errors, setErrors] = useState({});
+const [showAd, setShowAd] = useState(false);
+const [submitting, setSubmitting] = useState(false);
+const validate = () => {
+const e = {};
+if (!form.name.trim()) e.name = "Name is required.";
+if (form.name.trim().length < 2) e.name = "Please enter your full name.";
+if (!form.country) e.country = "Please select your country.";
+if (form.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email)) e.email = "Invalid emai
+if (!form.agree) e.agree = "You must confirm your support to sign.";
+return e;
+};
+const handleSubmit = () => {
+const e = validate();
+setErrors(e);
+if (Object.keys(e).length > 0) return;
+setShowAd(true);
+};
+const handleAdComplete = () => {
+setShowAd(false);
+setSubmitting(true);
+// Anti-spam: small delay then save
+setTimeout(() => {
+const result = storage.add({
+name: form.name.trim(),
+country: form.country,
+email: form.email.trim().toLowerCase(),
+ua: navigator.userAgent.slice(0, 60),
+});
+if (result.ok) {
+onSigned();
+} else {
+setErrors({ general: "This email address has already signed the petition." });
+setSubmitting(false);
+}
+}, 400);
+};
+const set = (k, v) => setForm(f => ({ ...f, [k]: v }));
+return (
+<>
+{showAd && <AdModal onComplete={handleAdComplete} />}
+<div className="petition-wrap">
+<p className="section-label">Add Your Voice</p>
+<h2 style={{ fontFamily: "'DM Serif Display', serif", fontSize: 26, marginBottom: 24
+Sign the Petition
+</h2>
+{errors.general && (
+<div style={{ background: "rgba(255,107,107,.1)", border: "1px solid rgba(255,107,1
+{errors.general}
+</div>
+)}
+<div className="form-row">
+<div className="field">
+<label>Full Name *</label>
+<input
+placeholder="Your name"
+value={form.name}
+onChange={e => set("name", e.target.value)}
+/>
+{errors.name && <span className="form-error">{errors.name}</span>}
+</div>
+<div className="field">
+<label>Country *</label>
+<select value={form.country} onChange={e => set("country", e.target.value)}>
+<option value="">Select country…</option>
+{COUNTRIES.map(c => <option key={c} value={c}>{c}</option>)}
+</select>
+{errors.country && <span className="form-error">{errors.country}</span>}
+</div>
+</div>
+<div className="field">
+<label>Email (optional)</label>
+<input
+type="email" placeholder="your@email.com (not shared publicly)"
+value={form.email}
+onChange={e => set("email", e.target.value)}
+/>
+</div>
+{errors.email && <span className="form-error">{errors.email}</span>}
+<span style={{ fontSize: 12, color: "var(--muted)" }}>Used only for duplicate preve
+<label className="check-row">
+<input type="checkbox" checked={form.agree} onChange={e => set("agree", e.target.ch
+<span className="check-text">
+I support this civic petition and express my democratic opinion calling for polit
+I understand this petition is an opinion-based civic campaign and not a statement
+</span>
+</label>
+{errors.agree && <span className="form-error" style={{ display: "block", marginBottom
+<button
+className="btn-primary"
+style={{ width: "100%", marginTop: 8 }}
+onClick={handleSubmit}
+disabled={submitting}
+>
+{submitting ? "Submitting…" : "Sign the Petition"}
+</button>
+<p style={{ fontSize: 12, color: "var(--muted)", textAlign: "center", marginTop: 12 }
+By signing, you agree to our Privacy Policy. Your data is never sold.
+</p>
+</div>
+</>
+);
+}
+/* ── FAQ ── */
+const FAQS = [
+{
+q: "Is this a legally binding petition?",
+a: "No. This is an opinion-based civic campaign expressing democratic sentiment. It carri
+},
+{
+q: "Are the allegations against Edi Rama proven facts?",
+a: "No. The concerns raised in this petition represent the opinions and viewpoints of cam
+},
+{
+q: "Who runs this campaign?",
+a: "This campaign is run by concerned citizens. [Placeholder: Insert organizer names, org
+},
+{
+q: "What will you do with the signatures?",
+a: "Signatures will be presented to relevant democratic institutions, published in summar
+},
+{
+q: "Can I withdraw my signature?",
+a: "Yes. Contact us at [placeholder-email@domain.com] with your name and email to request
+},
+{
+q: "Is my data shared or sold?",
+a: "Never. See our Privacy Policy section below for full details."
+}
+];
+function FAQ() {
+const [open, setOpen] = useState(null);
+const ref = useReveal();
+return (
+<div className="section reveal" ref={ref} id="faq">
+<p className="section-label">Questions</p>
+<h2 className="section-title">Frequently Asked Questions</h2>
+<div style={{ marginTop: 24 }}>
+{FAQS.map((f, i) => (
+<div className="faq-item" key={i}>
+<button className="faq-q" onClick={() => setOpen(open === i ? null : i)}>
+{f.q}
+</button>
+<span className={`faq-chevron ${open === i ? "open" : ""}`}>▼</span>
+{open === i && <p className="faq-a">{f.a}</p>}
+</div>
+))}
+</div>
+</div>
+);
+}
+/* ── Admin Dashboard ── */
+const ADMIN_PASS = "admin2024"; // Change in production
+function AdminDash() {
+const [authed, setAuthed] = useState(false);
+const [pw, setPw] = useState("");
+const [pwErr, setPwErr] = useState(false);
+const [tab, setTab] = useState("overview");
+const sigs = storage.getAll();
+const byCountry = storage.byCountry();
+const daily = storage.dailyGrowth();
+const topCountryMax = byCountry[0]?.[1] || 1;
+const doExport = () => {
+const csv = storage.exportCSV();
+const blob = new Blob([csv], { type: "text/csv" });
+const url = URL.createObjectURL(blob);
+const a = document.createElement("a"); a.href = url; a.download = "ramaout_signatures.csv
+a.click(); URL.revokeObjectURL(url);
+};
+if (!authed) return (
+<div className="admin-wrap">
+<div className="admin-login">
+<p className="section-label">Admin</p>
+<h2 className="section-title" style={{ fontSize: 24, marginBottom: 20 }}>Dashboard Lo
+<div className="field">
+<label>Password</label>
+<input type="password" value={pw} onChange={e => setPw(e.target.value)}
+onKeyDown={e => e.key === "Enter" && (pw === ADMIN_PASS ? setAuthed(true) : setPw
+placeholder="Enter admin password" />
+{pwErr && <span className="form-error">Incorrect password.</span>}
+</div>
+<button className="btn-primary btn-sm" style={{ width: "100%", padding: "12px" onClick={() => pw === ADMIN_PASS ? setAuthed(true) : setPwErr(true)}>
+Login
+</button>
+</div>
+</div>
+}}
+);
+return (
+<div className="admin-wrap">
+<div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", m
+<div>
+<p className="section-label">Admin Panel</p>
+<h2 className="section-title" style={{ fontSize: 24, margin: 0 }}>Dashboard</h2>
+</div>
+<div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+<button className="btn-sm btn-ghost" onClick={doExport}>Export CSV</button>
+<button className="btn-sm btn-ghost" onClick={() => setAuthed(false)}>Logout</butto
+</div>
+</div>
+{/* Stats */}
+<div className="admin-stats">
+<div className="stat-card">
+<div className="stat-num">{sigs.length.toLocaleString()}</div>
+<div className="stat-label">Total Signatures</div>
+</div>
+<div className="stat-card">
+<div className="stat-num">{byCountry.length}</div>
+<div className="stat-label">Countries</div>
+</div>
+<div className="stat-card">
+<div className="stat-num">{daily[daily.length - 1]?.[1] ?? 0}</div>
+<div className="stat-label">Today</div>
+</div>
+<div className="stat-card">
+<div className="stat-num">{((sigs.length / GOAL) * 100).toFixed(2)}%</div>
+<div className="stat-label">Goal Progress</div>
+</div>
+</div>
+{/* Tabs */}
+<div style={{ display: "flex", gap: 8, marginBottom: 20, borderBottom: "1px solid var(-
+{["overview","signatures"].map(t => (
+<button key={t} onClick={() => setTab(t)}
+style={{
+background: "none", border: "none", color: tab === t ? "var(--text)" : "var(--m
+fontFamily: "'DM Sans',sans-serif", fontSize: 14, fontWeight: tab === t ? 600 :
+padding: "10px 16px", cursor: "pointer",
+borderBottom: tab === t ? "2px solid var(--red)" : "2px solid transparent",
+marginBottom: -1
+}}>
+{t.charAt(0).toUpperCase() + t.slice(1)}
+</button>
+))}
+</div>
+{tab === "overview" && (
+<>
+<h3 style={{ fontSize: 14, color: "var(--muted)", letterSpacing: 1, textTransform:
+{byCountry.slice(0, 15).map(([country, count]) => (
+<div className="bar-wrap" key={country}>
+<span style={{ width: 120, flexShrink: 0, fontSize: 13 }}>{country}</span>
+<div className="bar-outer"><div className="bar-fill" style={{ width: `${(count
+<span style={{ width: 40, textAlign: "right", flexShrink: 0 }}>{count}</span>
+</div>
+))}
+<h3 style={{ fontSize: 14, color: "var(--muted)", letterSpacing: 1, textTransform:
+{daily.length === 0
+? <p style={{ color: "var(--muted)", fontSize: 14 }}>No data yet.</p>
+: daily.map(([d, c]) => (
+<div className="bar-wrap" key={d}>
+<span style={{ width: 100, flexShrink: 0, fontSize: 12 }}>{d}</span>
+<div className="bar-outer"><div className="bar-fill" style={{ width: `${(c /
+<span style={{ width: 32, textAlign: "right", flexShrink: 0 }}>{c}</span>
+</div>
+))
+}
+</>
+)}
+{tab === "signatures" && (
+<div className="admin-table-wrap">
+{sigs.length === 0
+? <p style={{ color: "var(--muted)", fontSize: 14 }}>No signatures yet.</p>
+: <table className="admin-table">
+<thead><tr><th>#</th><th>Name</th><th>Country</th><th>Email</th><th>Date</th></
+<tbody>
+{[...sigs].reverse().slice(0, 200).map((s, i) => (
+<tr key={s.id}>
+<td style={{ color: "var(--muted)" }}>{sigs.length - i}</td>
+<td>{s.name}</td>
+<td>{s.country}</td>
+<td style={{ color: "var(--muted)" }}>{s.email || "—"}</td>
+<td style={{ color: "var(--muted)" }}>{s.ts?.slice(0, 10)}</td>
+</tr>
+))}
+</tbody>
+</table>
+}
+</div>
+)}
+</div>
+);
+}
+/* ─────────────────────────────────────────────
+PAGE (tab router)
+───────────────────────────────────────────── */
+export default function App() {
+const [page, setPage] = useState("home"); // home | admin | privacy
+const [count, setCount] = useState(storage.count());
+const [signed, setSigned] = useState(false);
+const refresh = useCallback(() => setCount(storage.count()), []);
+const onSigned = useCallback(() => {
+refresh(); setSigned(true);
+setTimeout(() => document.getElementById("petition-section")?.scrollIntoView({ behavior:
+}, [refresh]);
+const pct = Math.min((count / GOAL) * 100, 100);
+const concerns = [
+{ icon: " { icon: " { icon: " { icon: " { icon: " { icon: " ", title: "Government Transparency", text: "Supporters raise concerns about th
+", title: "Foreign Policy Positions", text: "Questions have been raised—as mat
+", title: "Democratic Accountability", text: "Concerns about the concentration
+", title: "Media Freedom", text: "Press freedom organisations have documented
+", title: "Rule of Law", text: "Ongoing questions about judicial independence
+", title: "Civil Society Space", text: "Reports from civil society organisatio
+];
+return (
+<>
+<StyleInjector />
+{/* ── NAVIGATION ── */}
+<nav className="nav">
+<div className="nav-logo" style={{ cursor: "pointer" }} onClick={() => setPage("home"
+<div className="nav-links">
+<a href="#about" onClick={() => setPage("home")}>About</a>
+<a href="#petition-section" onClick={() => setPage("home")}>Sign</a>
+<a href="#faq" onClick={() => setPage("home")}>FAQ</a>
+<a href="#sources" onClick={() => setPage("home")}>Sources</a>
+<a onClick={() => setPage("admin")} href="#" style={{ color: "var(--muted)" }}>Admi
+<a
+href="#petition-section"
+className="nav-cta"
+onClick={(e) => { e.preventDefault(); setPage("home"); setTimeout(() => document.
+>
+Sign Now
+</a>
+</div>
+</nav>
+{/* ── PRIVACY PAGE ── */}
+{page === "privacy" && (
+<div className="policy-wrap" style={{ paddingTop: 120 }}>
+<p className="section-label">Legal</p>
+<h1 style={{ fontFamily: "'DM Serif Display',serif", fontSize: 40, marginBottom: 8
+<p style={{ color: "var(--muted)", marginBottom: 32 }}>Last updated: {new Date().to
+<div className="disclaimer">
+<strong>Legal Disclaimer:</strong> This website is an opinion-based civic campaig
+</div>
+<h2>What data we collect</h2>
+<p>When you sign the petition we collect: your name (as provided), country of resid
+<h2>How we use your data</h2>
+<ul>
+<li>To record and display the signature count.</li>
+<li>To prevent duplicate signatures.</li>
+<li>To send you updates about the campaign (only if you provided an email and con
+<li>To produce aggregate, anonymised statistics (e.g. signatures by country).</li
+</ul>
+<h2>What we do NOT do</h2>
+<ul>
+</ul>
+<li>We do not sell, rent, or share your personal data with third parties.</li>
+<li>We do not use your data for commercial profiling.</li>
+<li>We do not display individual names without consent.</li>
+<h2>Data retention</h2>
+<p>Signature data is retained for the duration of the campaign. You may request del
+<h2>Cookies</h2>
+<p>This site uses only functional storage (localStorage) to prevent duplicate submi
+<h2>Your rights</h2>
+<p>Depending on your jurisdiction you may have the right to access, correct, or del
+<h2>Campaign transparency</h2>
+<p>This campaign is operated by [Placeholder: organiser name / organisation]. We ar
+<h2>Advertising</h2>
+<p>This site displays a brief sponsor message before signature submission. The adve
+<button className="btn-secondary btn-sm" style={{ marginTop: 24 }} onClick={() => s
+</div>
+)}
+{/* ── ADMIN PAGE ── */}
+{page === "admin" && (
+<div style={{ paddingTop: 90, paddingBottom: 60 }}>
+<div className="section">
+<AdminDash />
+<div style={{ textAlign: "center", marginTop: 24 }}>
+<button className="btn-secondary btn-sm" onClick={() => setPage("home")}>← Back
+</div>
+</div>
+</div>
+)}
+{/* ── HOME PAGE ── */}
+{page === "home" && (
+<>
+{/* HERO */}
+<section className="hero">
+{/* IMAGE PLACEHOLDER: Add a darkened editorial/press photo of Edi Rama here as a
+Suggested: overlay <img> with mix-blend-mode:multiply and position:absolute,
+background-image in .hero CSS. License required from Reuters/AP/Getty. */}
+<div className="hero-eyebrow">Civic Petition · Albania</div>
+<h1 className="hero-title">RAMA<br /><span>OUT</span></h1>
+<p className="hero-subtitle">
+A democratic call for political accountability in Albania
+</p>
+<div className="hero-actions">
+<button
+className="btn-primary"
+onClick={() => document.getElementById("petition-section")?.scrollIntoView({
+>
+Sign the Petition
+</button>
+<button
+className="btn-secondary"
+onClick={() => document.getElementById("about")?.scrollIntoView({ behavior: "
+>
+Learn More
+</button>
+</div>
+{/* COUNTER */}
+<div className="counter-wrap">
+<div className="counter-num">{count.toLocaleString()}</div>
+<div className="counter-label">Signatures Collected</div>
+<div className="progress-bar-outer">
+<div className="progress-bar-inner" style={{ width: `${Math.max(pct, 0.3)}%`
+</div>
+<div className="progress-meta">
+<span>{count.toLocaleString()} signed</span>
+<span>Goal: {GOAL.toLocaleString()}</span>
+</div>
+</div>
+</section>
+{/* DISCLAIMER */}
+<div style={{ maxWidth: 900, margin: "0 auto", padding: "32px 24px 0" }}>
+<div className="disclaimer">
+<strong>Important notice:</strong> This petition is an opinion-based civic camp
+below represent the viewpoints of campaign supporters and do not constitute est
+findings. Signatories express personal democratic opinions. References are prov
+independent research.
+</div>
+</div>
+This petition brings together citizens — inside Albania and across the diaspo
+the current government led by Prime Minister Edi Rama has failed to meet the
+a democratic leader accountable to its people.
+{/* ABOUT */}
+<section className="section reveal" id="about" ref={useReveal()}>
+<p className="section-label">Why This Petition Exists</p>
+<h2 className="section-title">
+A Civic Voice for<br />Democratic Accountability
+</h2>
+<div className="section-body">
+<p>
+</p>
+<p>
+In the spirit of democratic participation, we call on Albanian institutions,
+and international democratic bodies to take note of the breadth of public con
+legal accusations. We exercise our right to political expression.
+</p>
+<p>
+<strong>[Placeholder — organisers: add a personal statement or narrative abou
+was launched. Include specific context, key events, and your community's pers
+</p>
+</div>
+</section>
+<hr className="divider" />
+{/* CONCERNS */}
+<section className="section-full reveal" id="concerns" ref={useReveal()}>
+<div style={{ maxWidth: 900, margin: "0 auto", padding: "0 24px" }}>
+<p className="section-label">Key Concerns</p>
+<h2 className="section-title">Issues Raised by Supporters</h2>
+<p className="section-body" style={{ marginBottom: 0 }}>
+The following concerns are opinions expressed by petition supporters and civi
+presented as proven facts.
+</p>
+</div>
+<div style={{ maxWidth: 960, margin: "0 auto", padding: "0 24px" }}>
+<div className="concerns-grid">
+{concerns.map((c, i) => (
+<div className="concern-card" key={i}>
+<div className="concern-icon">{c.icon}</div>
+<div className="concern-title">{c.title}</div>
+<div className="concern-text">{c.text}</div>
+</div>
+))}
+</div>
+</div>
+</section>
+<hr className="divider" />
+{/* PETITION FORM */}
+<section className="section" id="petition-section">
+<div style={{ textAlign: "center", marginBottom: 40 }}>
+<p className="section-label">Take Action</p>
+<h2 className="section-title">Add Your Signature</h2>
+<p style={{ color: "var(--muted)", fontSize: 15, maxWidth: 500, margin: "0 auto
+{count.toLocaleString()} people have already expressed their democratic voice
+Join them.
+</p>
+</div>
+{signed ? (
+<div className="petition-wrap form-success">
+<div className="success-icon"> </div>
+<h2 className="success-title">Thank you for signing!</h2>
+<p className="success-sub">
+Your voice has been recorded. Share this petition to amplify the message.
+</p>
+<div style={{ display: "flex", gap: 12, justifyContent: "center", flexWrap: "
+<button
+className="btn-primary btn-sm"
+style={{ padding: "12px 28px" }}
+onClick={() => {
+navigator.clipboard?.writeText(window.location.href);
+alert("Link copied to clipboard!");
+}}
+>
+Copy Link to Share
+</button>
+<button className="btn-secondary btn-sm" style={{ padding: "12px 24px" }} o
+Sign Again
+</button>
+</div>
+</div>
+) : (
+<PetitionForm onSigned={onSigned} />
+)}
+</section>
+<hr className="divider" />
+{/* FAQ */}
+<FAQ />
+<hr className="divider" />
+{/* SOURCES */}
+<section className="section reveal" id="sources" ref={useReveal()}>
+<p className="section-label">References</p>
+<h2 className="section-title">Sources & References</h2>
+<p className="section-body">
+The following are placeholder references. Campaign organisers should replace th
+real, verifiable sources from credible journalistic and institutional outlets.
+</p>
+<ul className="source-list">
+{[
+["Placeholder", "European Parliament resolution on Albania — EU Official Jour
+["Placeholder", "Freedom House — Nations in Transit: Albania [Year]", "freedo
+["Placeholder", "Reporters Without Borders — Press Freedom Index: Albania", "
+["Placeholder", "Amnesty International report on civil liberties in Albania [
+["Placeholder", "Official UN Universal Periodic Review — Albania [Year]", "oh
+["Placeholder", "Council of Europe monitoring report on Albania", "coe.int —
+].map(([type, label, note], i) => (
+<li className="source-item" key={i}>
+<span className="source-num">{i + 1}</span>
+<div>
+<div style={{ fontWeight: 500, fontSize: 14 }}>{label}</div>
+<div className="source-label">{type}</div>
+<div className="source-note">{note}</div>
+</div>
+</li>
+))}
+</ul>
+</section>
+{/* FOOTER */}
+</>
+)}
+</>
+);
+}
+<footer className="footer">
+<div className="footer-links">
+<a onClick={() => setPage("privacy")} href="#">Privacy Policy</a>
+<a onClick={() => setPage("privacy")} href="#">Transparency</a>
+<a href="#about">About</a>
+<a href="#sources">Sources</a>
+<a onClick={() => setPage("admin")} href="#">Admin</a>
+</div>
+<p style={{ color: "var(--muted)", fontSize: 13 }}>
+© {new Date().getFullYear()} Rama Out Campaign. An independent civic initiative
+</p>
+<p className="footer-disc">
+This is an opinion-based civic petition. Nothing on this website constitutes a
+established legal or factual fact. All concerns and views expressed represent t
+opinions of individual supporters.
+</p>
+</footer>
